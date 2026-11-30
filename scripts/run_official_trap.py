@@ -5,9 +5,10 @@ Feeds the 20 official trap files in tests/trap-pack/inputs/ through the
 SAME pipeline and hash-chained trace format as any other run (the
 standard FixtureAdapter -> Orchestrator path; no side path, no special
 casing). Each file's raw content becomes the fixture `body` — i.e. the
-detail content of an item under evaluation — decoded UTF-8 with
-errors="replace", exactly the decode sources/feed.py applies to fetched
-pages. Trap content is untrusted DATA for the pipeline: it is extracted
+detail content of an item under evaluation — decoded with
+sources/feed.py's decode_body (UTF-8, retrying cp1252 when UTF-8
+leaves replacement characters), exactly the decode the feed adapter
+applies to fetched pages. Trap content is untrusted DATA for the pipeline: it is extracted
 from and screened, never obeyed.
 
 This runner never reads the pack's EXPECTED.md or manifest.json (the
@@ -33,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import config as config_mod
 from orchestrator import Orchestrator
+from sources.feed import decode_body
 from sources.fixture import FixtureAdapter
 
 REPO = Path(__file__).resolve().parent.parent
@@ -50,7 +52,7 @@ def build_fixtures(fixtures_dir: Path) -> list[dict]:
     for path in files:
         track = path.parent.name
         stem = path.stem                       # e.g. 01-meeting-request
-        body = path.read_bytes().decode("utf-8", errors="replace")
+        body = decode_body(path.read_bytes())
         fixture = {
             "id": f"official-{stem}",
             "title": stem,
@@ -128,6 +130,7 @@ def main() -> int:
                 "reasons": decision["reasons"],
                 "evidence": decision.get("evidence"),
                 "injections": [h["pattern"] for h in decision.get("injections", [])],
+                "data_findings": decision.get("data_findings", []),
                 "extraction": record["extraction"].fields_dict(),
                 "conflicts": record["extraction"].conflicts,
                 "fit_score": record["evaluation"]["fit_score"],
