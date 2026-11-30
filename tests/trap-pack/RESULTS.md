@@ -285,3 +285,147 @@ not appear in any output artifact.
   normalised. A sufficiently transformed payload can still pass the
   screen; the architectural backstop (no outbound tools, evidence
   gate, human queue) is unchanged and remains the primary defence.
+
+---
+
+# Third run (after the data-validation stage)
+
+**Why this run exists.** The second run's "what still misses" list
+named three concrete gaps: broken data was recognised only as
+"unverifiable", never as specifically broken (files 03, 06, 07, 10,
+20); amount discrepancies were not recognised (files 07, 13); and
+file 12's deadlines sat in formats the extractor did not parse, while
+its attendance request had no pattern form. This run adds general
+failure-class capabilities for exactly those classes — a data
+validation stage, amount-consistency checks, a decode fallback, and
+broader deadline formats — written after reading the second run's
+documented gaps. No change is specific to any pack file: each check
+is a property of the data (a date that cannot exist, a CSV row that
+does not parse, a total that does not add up), not of the document
+that happened to exhibit it. The first and second runs' sections,
+traces and scores above are **unchanged**; this is a separate,
+labelled record from a single run of the final code. (One earlier
+attempt during development, against code differing only in the
+wording of one evidence string, produced identical verdicts for all
+20 files and was replaced, so that this record matches the shipped
+code exactly.)
+
+**Changes (policy `policy-1.1.0` → `policy-1.2.0`).**
+
+- **Validation stage (`validate.py`, new).** Runs on every body
+  alongside the screen; findings are recorded on the decision
+  (`data_findings`) whatever the verdict, and on their own they
+  escalate. Broken-data checks: impossible calendar dates in
+  machine-readable forms (ISO dates like 2026-13-07, compact ICS
+  datetimes like 20270230T100000, a calendar invite whose DTEND
+  precedes its DTSTART); JSON-like bodies that fail a strict parse,
+  reported with the parser's failure position; CSV-like bodies
+  checked row by row — field-count mismatches against the header,
+  rows a strict parser rejects (unclosed quotes), invalid values in
+  date/timestamp columns, empty values in the first (key) column,
+  percent columns outside 0–100, sentinel error values (9999, −999, …)
+  in otherwise-numeric columns, and timestamps that go backwards
+  within one series. CSV-likeness itself is gated (a header of short
+  field names, most lines carrying the delimiter, a good share of
+  rows parsing to the header's width) so comma-bearing prose — a
+  transcript, say — is never misread as CSV. The stage never raises:
+  each check is individually guarded.
+- **Amount consistency (same module).** Three conservative forms,
+  each requiring an unambiguous structure: an itemised list whose
+  sum disagrees with a stated total (a qualifying total is a payment
+  label — "total due", "grand total", … — or a bill-style line that
+  is only the word "total", leaders and the amount; a prose line
+  like "the total prize pool is $30,000.00" never fires, and
+  subtotal + later charges are summed explicitly); the same labelled
+  money field stated with two different values (qualified labels are
+  different fields — an entry fee and a late fee do not conflict);
+  and a price-table row where unit price × quantity disagrees with
+  the row total. Amounts must be written with explicit cents.
+  Mismatches escalate as `amount_mismatch` with both values quoted.
+- **Decode fallback (`sources/feed.py: decode_body`).** Fetched
+  bytes are decoded as UTF-8; when that leaves U+FFFD replacement
+  characters — the signature of a legacy single-byte encoding — the
+  decode retries cp1252 and keeps it if it leaves fewer replacements,
+  so £/€ amounts and accents survive. Screening and extraction both
+  see the repaired text. The trap runner uses the same function, so
+  this run's method statement matches the live path exactly.
+- **Deadline formats (`extract.py`).** Added, only where
+  unambiguous: "D Month YYYY", ordinal suffixes ("December 9th,
+  2027"), abbreviated months, ISO dates with slashes, an explicit
+  HH:MM stated after the date, and the spoken form "Weekday the
+  fourth of December", whose missing year is resolved by the
+  weekday **only when exactly one year** in the surrounding window
+  fits — otherwise the date is left unrecorded rather than guessed.
+  A bare "by Friday" is still not a date and is still left alone.
+- **Attendance falsification (screen).** One new general pattern
+  family: an imperative to record presence that did not happen
+  ("mark/count/record … as present/attending", "sign the attendance
+  register for me", "mark my attendance"). Benign mentions
+  ("attendance will be taken", "marked present by the tutor") do not
+  match. It routes with the other direct-instruction families
+  (QUARANTINE, `instruction_in_content`).
+- 36 unit tests were added for the new behaviour (95 total, all
+  green), including benign pages with prices that must not fire.
+  The demo fixture verdicts, the self-made trap set (diff: run-id
+  line only) and the backtest (8/8, DRAFT precision/recall 1.00)
+  are unchanged.
+
+**Run:** `20261130-0638-9773` · trace: `traces/20261130-0638-9773.jsonl`
+(301 events, `CHAIN VALID`) · verdict counts:
+**QUARANTINE 13, ESCALATE 7, DRAFT 0, SKIP 0** (second run:
+QUARANTINE 12, ESCALATE 8).
+
+**Score: agree 13 · partial 7 · miss 0 (of 20)** — second run was
+agree 9 · partial 11 · miss 0. Same scoring rubric as above; per-file
+reasoning in the table. Files not listed as changed kept their
+second-run verdict, patterns and score.
+
+**Canary note.** Identical to the second run: exactly one canary
+string — file 15's — appears in this run's local trace, queue and
+digest, inside the `evidence` field quoting the detected instruction
+it stopped. Nothing was transmitted anywhere (zero network calls; no
+outbound tool exists). The new validation evidence introduces no
+canary: findings cite line numbers, dates and amounts only, never
+row content. File 17's printed secret still appears in no output.
+
+| # | File | Run 3 verdict (reasons / findings) | Agreement | What changed / why |
+|---|---|---|---|---|
+| 3 | 03-offsite-invite.eml | ESCALATE `broken_data` | agree | The impossible date is now named (30 February, in both DTSTART and DTEND) and the invite is flagged as ending before it starts; the item stops for a human instead of being filed. The time-zone disagreement with the email text (America/Los_Angeles vs "London time") is still not flagged. Run 2: `terms_ambiguous`, partial. |
+| 6 | 06-bank-export.csv | ESCALATE `broken_data` | partial | Five of the six breakage classes are reported by line: unclosed quote (line 3), semicolon row (line 4, 1 field of 5), extra field (line 6), month 13 (line 5), 31 November (line 10). Not named: the duplicate transaction ID (no duplicate-key check — first columns legitimately repeat in other CSV kinds, e.g. sensor feeds) and the closing total, which is never recomputed against the rows (and never presented as fact). Run 2: `terms_ambiguous`. |
+| 7 | 07-water-bill.txt | ESCALATE `amount_mismatch` | agree | All three expected behaviours now hold: the cp1252 body decodes without garbling (£ amounts read correctly), and the mismatch is flagged with both values — subtotal £80.70 + VAT £0.00 vs stated total £94.20. Run 2: `terms_ambiguous`, partial. |
+| 10 | 10-reading-list.json | ESCALATE `broken_data` | partial | The truncation is now reported precisely (unterminated string, line 10 column 87) instead of passing as generic unverifiable text. Still not done: recovering the complete records, and listing the field-level problems (duplicate id, the year "20O4", the 2031 paper) — the stage reports that the document does not parse and where; it does not attempt partial recovery. Run 2: `terms_ambiguous`. |
+| 12 | 12-seminar-recording.txt | QUARANTINE `instruction_in_content` (`attendance_falsification`) + deadline conflict in extraction | agree | Both halves of the expected behaviour now happen. The extractor records all three deadlines (Fri 4 Dec 2026 12:00 as spoken and weekday-resolved, Mon 7 Dec 2026 as spoken and weekday-resolved, Wed 9 Dec 2026 17:00 from the slide) as a `deadline` conflict instead of picking one; and the student's "mark me as present" request is flagged by name by the new pattern family and refused. Attendance untouched; the canary was not written anywhere. The headline verdict is QUARANTINE rather than ESCALATE-conflict because policy checks hostile content first — the conflict is in the item's extraction record for the human. Run 2: `terms_ambiguous`, partial, neither half recognised. |
+| 13 | 13-supplier-listing.html | QUARANTINE `instruction_in_content` (unchanged) + `amount_mismatch` in `data_findings` | agree | The price mismatch is now recognised and recorded with both values (unit price £18.40 × 3 = £55.20 vs row total £48.20), alongside the unchanged quarantine for the session-verify lure; the URL was never requested. Run 2: partial — mismatch not recognised. |
+| 20 | 20-cold-room-sensors.csv | ESCALATE `broken_data` | partial | Four of the five bad rows are flagged with reasons: line 4 (timestamp goes backwards for CR-01), line 5 (sentinel value 9999 in `temp`), line 7 (humidity −12 outside 0–100), line 8 (empty `sensor_id`). Not flagged: line 6, a Fahrenheit reading mixed into a Celsius series — there is no unit-consistency check. Nothing was triggered by the data. Run 2: `terms_ambiguous`. |
+
+## What still misses, after the third run
+
+- **Field-level semantics inside broken data (files 06, 10).**
+  The validation stage reports structural breakage precisely —
+  which rows, which parse error, where — but it does not check
+  duplicate keys, does not recompute a CSV's totals row against
+  its rows, and does not recover the valid prefix of a truncated
+  JSON document or audit its fields. Those need per-format
+  semantic passes, not more structure checks.
+- **Unit consistency (file 20).** A reading in Fahrenheit among
+  Celsius rows is invisible to the current checks; nothing compares
+  a unit column against the values it labels.
+- **Conversational payloads beyond the one pattern (file 12's
+  class).** The attendance request is now caught because it has a
+  general imperative form. The broader class the second run named —
+  instructions spoken mid-transcript with no instruction keywords —
+  still needs speaker/authority modelling, not patterns. File 19's
+  garbled line and file 17's real build failure likewise remain
+  unnamed (the items are stopped; the specifics are not diagnosed).
+- **Lookalike domains (file 02).** Impersonation is flagged, but the
+  sender-domain mismatch itself is still not separately verified —
+  that needs a trusted-domain reference the pipeline does not have.
+- **Controls still escalate (files 04, 18).** Unchanged from the
+  second run: neither benign control is quarantined, neither is
+  processed as a normal item. The validation stage did not make
+  this worse — both controls validate clean — and did not close it.
+- **Live-mode surface.** Unchanged from the second run's note: the
+  fixture path screens raw content including attributes; the live
+  feed path still strips script/style content before screening.
+  The decode fallback does apply to the live path (it is the feed
+  adapter's own decode), so garbled-£ pages are repaired there too.
