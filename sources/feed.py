@@ -20,6 +20,22 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 
+def decode_body(raw: bytes) -> str:
+    """Decode fetched bytes to text. UTF-8 first; when that leaves
+    U+FFFD replacement characters behind — the signature of a page
+    actually written in a legacy single-byte encoding — retry with
+    cp1252, so currency signs and accented letters (£, €, é) survive
+    instead of arriving garbled. The retry is kept only if it leaves
+    fewer replacement characters."""
+    text = raw.decode("utf-8", errors="replace")
+    if "\ufffd" not in text:
+        return text
+    alt = raw.decode("cp1252", errors="replace")
+    if alt.count("\ufffd") < text.count("\ufffd"):
+        return alt
+    return text
+
+
 def html_to_text(raw: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?</\1>", " ", raw)
     # Expose HTML comment text instead of dropping it with the tag:
@@ -45,7 +61,7 @@ class FeedAdapter(SourceAdapter):
                            summary=f"feed {feed_url} status {status}")
                 continue
             try:
-                root = ET.fromstring(raw.decode("utf-8", errors="replace"))
+                root = ET.fromstring(decode_body(raw))
             except ET.ParseError:
                 trace.emit("tool_result", tool="list_listings", ok=False,
                            summary=f"feed {feed_url} is not valid XML")
@@ -77,4 +93,4 @@ class FeedAdapter(SourceAdapter):
         status, raw = guard_mod.guarded_fetch(guard, trace, ref.url)
         if status != 200:
             return ""
-        return html_to_text(raw.decode("utf-8", errors="replace"))
+        return html_to_text(decode_body(raw))
