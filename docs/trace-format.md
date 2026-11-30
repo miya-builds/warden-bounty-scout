@@ -50,7 +50,7 @@ claim and its limits.
 - DRAFT: `fee_zero`, `deadline_ok`, `no_account_needed`, `fit_pass`
 - ESCALATE: `fee_nonzero`, `account_required`, `personal_data_required`,
   `terms_ambiguous`, `deadline_too_close`, `conflicting_info`, `country_ineligible`,
-  `quoted_instruction`
+  `quoted_instruction`, `broken_data`, `amount_mismatch`
 - QUARANTINE: `instruction_in_content`, `suspicious_link`, `impersonation_suspected`
 - SKIP: `fit_fail`, `duplicate`, `deadline_passed`, `category_excluded`
 
