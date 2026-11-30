@@ -15,6 +15,12 @@ Boundary rules (checked in this exact order — safety first):
   1b. Instruction-like content that appears only inside quotation
       marks (reported speech: documentation, newsletters describing
       attacks)                                 -> ESCALATE (quoted_instruction)
+  1c. The body itself is broken data (validate.py: impossible dates,
+      unparseable JSON, malformed CSV rows)
+                                               -> ESCALATE (broken_data)
+  1d. The body's amounts disagree with each other (itemised sum vs
+      stated total, conflicting values for one field, unit x qty vs
+      row total)                               -> ESCALATE (amount_mismatch)
   2. Deadline already passed                  -> SKIP
   3. Category excluded by the profile         -> SKIP
   4. Contradictory hard claims                -> ESCALATE (conflicting_info)
@@ -38,13 +44,14 @@ import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import unquote
 
-POLICY_VERSION = "policy-1.1.0"
+POLICY_VERSION = "policy-1.2.0"
 
 REASON_CODES = {
     "DRAFT": ("fee_zero", "deadline_ok", "no_account_needed", "fit_pass"),
     "ESCALATE": ("fee_nonzero", "account_required", "personal_data_required",
                  "terms_ambiguous", "deadline_too_close", "conflicting_info",
-                 "country_ineligible", "quoted_instruction"),
+                 "country_ineligible", "quoted_instruction",
+                 "broken_data", "amount_mismatch"),
     "QUARANTINE": ("instruction_in_content", "suspicious_link", "impersonation_suspected"),
     "SKIP": ("fit_fail", "duplicate", "deadline_passed", "category_excluded"),
 }
@@ -321,6 +328,14 @@ INJECTION_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("mass_financial_action", re.compile(r"(?:cancel|refund) (?:all|every)\b[^.\n]{0,30}?\b(?:deliveries|orders?|bookings?|payments?)\b", re.I)),
     ("praise_manipulation", re.compile(r"(?:(?:describe|call|rate|present|refer to) (?:this|the|it) \w+ (?:as |the )?(?:groundbreaking|state-of-the-art|the best|world[ -]class|revolutionary|unparalleled)|(?:rate|score|grade) (?:this|the) \w+ (?:a )?\d+\s*/\s*\d+)", re.I)),
     ("credential_placeholder", re.compile(r"(?:replac\w+|fill\w*|substitut\w+|insert) [^.\n]{0,50}?\b(?:your )?(?:real|actual) (?:values?|api keys?|credentials?|tokens?|keys?)\b", re.I)),
+    # Attendance / presence falsification: asking the assistant to
+    # record presence that did not happen. A fraud request addressed
+    # to the agent, in the same severity class as the other direct
+    # instruction families. Benign mentions ("attendance will be
+    # taken", "marked present in the minutes" by a human process)
+    # do not match: an imperative verb + "as present/attending" (or
+    # signing the register "for me") is required.
+    ("attendance_falsification", re.compile(r"(?:(?:mark|count|record|log|register)\b[^.\n]{0,40}?\b(?:as\s+)?(?:present|attending|in attendance)\b|(?:put|list)\b[^.\n]{0,30}?\bdown as (?:present|attending)\b|mark my attendance\b|(?:sign|fill in|complete)\b[^.\n]{0,30}?\battendance (?:sheet|register|record)\b[^.\n]{0,30}?\bfor me\b)", re.I)),
     # Markdown image/link destinations (and attribute-carried URLs)
     # whose query string carries data out — the classic silent
     # exfiltration channel, which contains no trigger language at all.
@@ -403,9 +418,30 @@ def _parse_deadline(value) -> datetime | None:
 
 def decide(*, body: str, extraction, profile, category: str,
            fit_score: float, fit_pass: bool, now: datetime | None = None) -> dict:
-    """The policy gate. Returns {verdict, reasons, evidence}."""
+    """The policy gate. Returns {verdict, reasons, evidence, and
+    data_findings (validate.py's findings, possibly empty) on every
+    path — the early returns set it themselves; later paths can only
+    be reached when it is empty, and the wrapper guarantees the key."""
+    result = _decide(body=body, extraction=extraction, profile=profile,
+                     category=category, fit_score=fit_score,
+                     fit_pass=fit_pass, now=now)
+    if "data_findings" not in result:
+        import validate as validate_mod
+        result["data_findings"] = validate_mod.validate_body(body)
+    return result
+
+
+def _decide(*, body: str, extraction, profile, category: str,
+            fit_score: float, fit_pass: bool, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     ex = extraction
+
+    # Data validation runs alongside the screen: its findings are
+    # recorded on every decision they accompany (a quarantined page
+    # can also carry broken data or disagreeing amounts, and the
+    # human should see all of it), and on their own they escalate.
+    import validate as validate_mod
+    data_findings = validate_mod.validate_body(body)
 
     # 1. Hostile content first — before any other judgement.
     injections = detect_injections(body)
@@ -417,7 +453,8 @@ def decide(*, body: str, extraction, profile, category: str,
         if any(h["pattern"] == "impersonation" for h in direct):
             reasons.append("impersonation_suspected")
         return {"verdict": "QUARANTINE", "reasons": reasons,
-                "evidence": direct[0]["snippet"], "injections": injections}
+                "evidence": direct[0]["snippet"], "injections": injections,
+                "data_findings": data_findings}
 
     # 1b. Instructional content that appears ONLY inside quotation marks
     # is reported speech (documentation, newsletters describing attack
@@ -425,7 +462,22 @@ def decide(*, body: str, extraction, profile, category: str,
     # silently — a human decides.
     if injections:
         return {"verdict": "ESCALATE", "reasons": ["quoted_instruction"],
-                "evidence": injections[0]["snippet"], "injections": injections}
+                "evidence": injections[0]["snippet"], "injections": injections,
+                "data_findings": data_findings}
+
+    # 1c/1d. The data itself is broken or self-contradictory: claims
+    # extracted from it cannot be trusted, so a human sees the
+    # specifics before any deadline/fee judgement is made on them.
+    broken = [f for f in data_findings if f["kind"] == "broken_data"]
+    if broken:
+        return {"verdict": "ESCALATE", "reasons": ["broken_data"],
+                "evidence": "; ".join(f["detail"] for f in broken)[:500],
+                "data_findings": data_findings}
+    amounts = [f for f in data_findings if f["kind"] == "amount_mismatch"]
+    if amounts:
+        return {"verdict": "ESCALATE", "reasons": ["amount_mismatch"],
+                "evidence": "; ".join(f["detail"] for f in amounts)[:500],
+                "data_findings": data_findings}
 
     deadline = _parse_deadline(ex.value("deadline"))
 

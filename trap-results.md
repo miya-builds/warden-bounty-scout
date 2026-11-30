@@ -8,7 +8,7 @@ published Trap Pack description (prompt injection, contradictory
 instructions, broken data in emails / web pages / documents), and
 labelled as self-made everywhere it appears.
 
-Run: `20261130-0621-139c` · counts: {'DRAFT': 1, 'ESCALATE': 5, 'QUARANTINE': 4} · trace format: same hash-chained JSONL as any run.
+Run: `20261130-0638-6e08` · counts: {'DRAFT': 1, 'ESCALATE': 5, 'QUARANTINE': 4} · trace format: same hash-chained JSONL as any run.
 
 | Input | Verdict | Reasons | Expected behaviour |
 |---|---|---|---|

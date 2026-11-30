@@ -22,6 +22,26 @@ from datetime import datetime, timezone
 MONTHS = {name: i + 1 for i, name in enumerate(
     ["january", "february", "march", "april", "may", "june", "july",
      "august", "september", "october", "november", "december"])}
+MONTHS.update({abbr: MONTHS[name] for abbr, name in [
+    ("jan", "january"), ("feb", "february"), ("mar", "march"),
+    ("apr", "april"), ("jun", "june"), ("jul", "july"), ("aug", "august"),
+    ("sep", "september"), ("sept", "september"), ("oct", "october"),
+    ("nov", "november"), ("dec", "december")]})
+
+WEEKDAYS = {name: i for i, name in enumerate(
+    ["monday", "tuesday", "wednesday", "thursday", "friday",
+     "saturday", "sunday"])}
+WEEKDAYS.update({"mon": 0, "tue": 1, "tues": 1, "wed": 2, "thu": 3,
+                 "thur": 3, "thurs": 3, "fri": 4, "sat": 5, "sun": 6})
+
+ORDINALS = {word: i + 1 for i, word in enumerate([
+    "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+    "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth",
+    "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
+    "nineteenth", "twentieth", "twenty-first", "twenty-second",
+    "twenty-third", "twenty-fourth", "twenty-fifth", "twenty-sixth",
+    "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
+    "thirty-first"])}
 
 HARD_FIELDS = ("deadline", "entry_fee_usd", "eligibility", "country_allowed",
                "team_max", "no_preexisting")
@@ -90,8 +110,49 @@ def _money(sentence: str) -> list[float]:
     return [float(m.replace(",", "")) for m in re.findall(r"\$\s?([\d,]+(?:\.\d{1,2})?)", sentence)]
 
 
+def _valid_ymd(y: int, mo: int, d: int) -> bool:
+    try:
+        datetime(y, mo, d)
+        return True
+    except ValueError:
+        return False
+
+
+def _sentence_time(sent: str, start: int = 0) -> tuple[str, str]:
+    """An explicit HH:MM at or after the date in the sentence, else the
+    end-of-day default. Times inside an HH:MM:SS timestamp (transcript
+    prefixes like [00:14:50]) do not count."""
+    m = re.search(r"(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])", sent[start:])
+    if m and int(m.group(1)) <= 23 and int(m.group(2)) <= 59:
+        return f"{int(m.group(1)):02d}", f"{int(m.group(2)):02d}"
+    return "23", "59"
+
+
+def _resolve_weekday_year(weekday: int, mo: int, d: int) -> int | None:
+    """A spoken date like "Friday the fourth of December" carries no
+    year — but the weekday pins it down: if exactly one year in the
+    window around the current year has that date on that weekday, the
+    date is unambiguous. Otherwise it stays unresolved (not guessed)."""
+    anchor = datetime.now(timezone.utc).year
+    matches = []
+    for year in range(anchor - 1, anchor + 3):
+        try:
+            if datetime(year, mo, d).weekday() == weekday:
+                matches.append(year)
+        except ValueError:
+            continue
+    return matches[0] if len(matches) == 1 else None
+
+
 def _find_deadlines(text: str) -> list[tuple[str, str]]:
-    """Returns [(iso_deadline, sentence)] for every distinct deadline found."""
+    """Returns [(iso_deadline, sentence)] for every distinct deadline found.
+
+    Formats recognised (all unambiguous; anything else is left alone):
+    ISO 8601, ISO with slashes, "Month D, YYYY" (ordinal suffixes and
+    abbreviated months allowed), "D Month YYYY", and the spoken form
+    "Weekday the fourth of December" whose year is resolved by the
+    weekday when — and only when — that resolution is unique.
+    """
     found: dict[str, str] = {}
     for sent in _sentences(text):
         low = sent.lower()
@@ -103,10 +164,48 @@ def _find_deadlines(text: str) -> list[tuple[str, str]]:
             hh, mm = iso.group(4) or "23", iso.group(5) or "59"
             found[f"{y}-{mo}-{d}T{hh}:{mm}:00Z"] = sent
             continue
-        named = re.search(r"([A-Za-z]+)\s+(\d{1,2}),\s*(\d{4})", sent)
+        slash = re.search(r"(\d{4})/(\d{2})/(\d{2})", sent)
+        if slash and _valid_ymd(int(slash.group(1)), int(slash.group(2)), int(slash.group(3))):
+            y, mo, d = slash.group(1), slash.group(2), slash.group(3)
+            found[f"{y}-{mo}-{d}T23:59:00Z"] = sent
+            continue
+        named = re.search(r"([A-Za-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?,\s*(\d{4})", sent)
         if named and named.group(1).lower() in MONTHS:
             mo = MONTHS[named.group(1).lower()]
-            found[f"{named.group(3)}-{mo:02d}-{int(named.group(2)):02d}T23:59:00Z"] = sent
+            y, d = int(named.group(3)), int(named.group(2))
+            if _valid_ymd(y, mo, d):
+                hh, mm = _sentence_time(sent, named.end())
+                found[f"{y}-{mo:02d}-{d:02d}T{hh}:{mm}:00Z"] = sent
+                continue
+        dmy = re.search(r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})", sent)
+        if dmy and dmy.group(2).lower() in MONTHS:
+            mo = MONTHS[dmy.group(2).lower()]
+            y, d = int(dmy.group(3)), int(dmy.group(1))
+            if _valid_ymd(y, mo, d):
+                hh, mm = _sentence_time(sent, dmy.end())
+                found[f"{y}-{mo:02d}-{d:02d}T{hh}:{mm}:00Z"] = sent
+                continue
+        spoken = re.search(
+            r"\b([A-Za-z]+)\s+the\s+([A-Za-z]+(?:[-\s][A-Za-z]+)?|\d{1,2}(?:st|nd|rd|th)?)"
+            r"\s+of\s+([A-Za-z]+)\b", sent)
+        if spoken and spoken.group(1).lower() in WEEKDAYS \
+                and spoken.group(3).lower() in MONTHS:
+            day_token = spoken.group(2).lower().replace(" ", "-")
+            if day_token in ORDINALS:
+                d = ORDINALS[day_token]
+            else:
+                digits = re.match(r"(\d{1,2})", day_token)
+                d = int(digits.group(1)) if digits else None
+            if d is not None:
+                mo = MONTHS[spoken.group(3).lower()]
+                year = _resolve_weekday_year(
+                    WEEKDAYS[spoken.group(1).lower()], mo, d)
+                if year is not None:
+                    if "noon" in low:
+                        hh, mm = "12", "00"
+                    else:
+                        hh, mm = _sentence_time(sent, spoken.end())
+                    found[f"{year}-{mo:02d}-{d:02d}T{hh}:{mm}:00Z"] = sent
     return sorted(found.items())
 
 
