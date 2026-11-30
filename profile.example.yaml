@@ -1,0 +1,14 @@
+# Copy to profile.yaml and edit. Warden ranks opportunities against this
+# profile; the policy engine escalates anything that does not clearly fit.
+name: your-name
+country: JP
+skills: [python, javascript]
+categories_include: [software, ai, developer-tools]
+categories_exclude: [gambling, adult]
+# Only $0-fee opportunities are ever drafted automatically. Anything with
+# a fee is escalated to a human — the agent has no way to pay, by design.
+max_entry_fee_usd: 0
+# Opportunities closing sooner than this are escalated (too close to act).
+min_hours_to_deadline: 48
+# Opportunities whose estimated effort exceeds this are a poor fit.
+max_effort_hours: 20

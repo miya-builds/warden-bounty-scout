@@ -1,0 +1,10 @@
+# Sample profile used by mock mode and the demo. This is fictional sample
+# data for judges — replace with your own profile for live runs.
+name: sample-scout
+country: JP
+skills: [python, javascript, typescript, writing, data-analysis]
+categories_include: [software, ai, developer-tools, data, games]
+categories_exclude: [gambling, adult, crypto-trading]
+max_entry_fee_usd: 0
+min_hours_to_deadline: 48
+max_effort_hours: 20
