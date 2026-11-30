@@ -17,7 +17,7 @@
   `WARDEN_MODEL`) can be enabled for extraction only, with automatic
   fallback to rules on any failure. Mock mode uses no model at all.
 - Policy / safety decisions: **no model** — deterministic code
-  (`policy.py`, version `policy-1.0.0`).
+  (`policy.py`, version `policy-1.1.0`).
 - AI coding tools were used to build this project (expected and allowed
   under the hackathon rules); all code was written inside the event
   window.
