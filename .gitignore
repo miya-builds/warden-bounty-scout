@@ -1,0 +1,13 @@
+.env
+.warden/
+__pycache__/
+*.pyc
+STOP
+traces/*.jsonl
+traces/*.md
+digest.md
+queue.md
+dashboard.html
+plans/*.md
+!traces/.gitkeep
+!plans/.gitkeep
