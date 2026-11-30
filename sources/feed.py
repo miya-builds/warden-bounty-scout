@@ -22,6 +22,10 @@ _WS_RE = re.compile(r"\s+")
 
 def html_to_text(raw: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?</\1>", " ", raw)
+    # Expose HTML comment text instead of dropping it with the tag:
+    # comments are a known injection channel, and the policy screen can
+    # only screen what survives into the body.
+    text = re.sub(r"<!--|-->", " ", text)
     text = _TAG_RE.sub(" ", text)
     return _WS_RE.sub(" ", html.unescape(text)).strip()
 
